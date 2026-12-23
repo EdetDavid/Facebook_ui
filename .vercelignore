@@ -1,0 +1,13 @@
+.local
+.venv
+.env*
+*.sqlite*
+**/__pycache__
+**/node_modules
+web/dist
+web/test-results
+.git
+**/*.tsbuildinfo
+**/*.pyc
+.github
+docs

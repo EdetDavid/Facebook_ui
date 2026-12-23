@@ -1,172 +1,739 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  House,
+  Users,
+  Search,
+  Bell,
+  MessageCircle,
+  Bookmark,
+  Settings,
+  Moon,
+  Sun,
+  LogOut,
+  UserRound,
+  Images,
+  Smile,
+  Plus,
+  Send,
+  Hash,
+  UserPlus,
+  Check,
+  Globe,
+  Video,
+  ChevronDown,
+} from "lucide-react";
+import { Avatar, Card, Composer, Dialog } from "./Components";
+import { Account, titles } from "./Account";
+import {
+  age,
+  send,
+  guest,
+  getLocal,
+  localPost,
+  endpoint,
+  type Feed,
+  type Post,
+  type Action,
+  type Person,
+} from "./data";
 
-type Post = {
-  id: string;
-  author: string;
-  initials: string;
-  color: string;
-  time: string;
-  text: string;
-  likes: number;
-  liked: boolean;
-  comments: string[];
-  group: "community" | "following";
+const empty: Feed = {
+  me: null,
+  people: [],
+  posts: [],
+  blocked: [],
+  events: [],
+  following: [],
 };
-
-const starterPosts: Post[] = [
-  {
-    id: "welcome", author: "Maya Okon", initials: "MO", color: "bg-violet-100 text-violet-700",
-    time: "2 hours ago", text: "A little reminder to share what you're building. The small wins count too. What made you smile this week?",
-    likes: 18, liked: false, comments: ["A new project finally clicked for me!"], group: "following",
-  },
-  {
-    id: "garden", author: "Community Garden", initials: "CG", color: "bg-emerald-100 text-emerald-700",
-    time: "Yesterday", text: "Our Saturday meetup is on! Bring a friend, a bottle of water, and any ideas you have for the next planting day. 🌿",
-    likes: 31, liked: false, comments: [], group: "community",
-  },
-  {
-    id: "design", author: "Tobi Ade", initials: "TA", color: "bg-orange-100 text-orange-700",
-    time: "Yesterday", text: "I put together a few sketches for our neighborhood reading corner. Would love to hear what everyone thinks.",
-    likes: 12, liked: false, comments: ["This sounds lovely."], group: "following",
-  },
-];
-
-const storageKey = "flexbook-demo-posts-v1";
-
-function Avatar({ initials, color, size = "md" }: { initials: string; color: string; size?: "sm" | "md" }) {
-  return <span aria-hidden="true" className={`inline-flex shrink-0 items-center justify-center rounded-full font-bold ${color} ${size === "sm" ? "h-9 w-9 text-xs" : "h-11 w-11 text-sm"}`}>{initials}</span>;
+function theme() {
+  try {
+    return localStorage.getItem("theme") === "dark";
+  } catch {
+    return false;
+  }
 }
-
-export default function Home() {
-  const [posts, setPosts] = useState<Post[]>(starterPosts);
-  const [ready, setReady] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<"all" | "following">("all");
-  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
-  const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
+const links = [
+  ["Home", House],
+  ["People", Users],
+  ["Videos", Video],
+  ["Saved", Bookmark],
+] as const;
+export default function App() {
+  const [data, setData] = useState(empty),
+    [locals, setLocal] = useState(getLocal),
+    [offline, setOffline] = useState(false),
+    [loading, load] = useState(true);
+  const [page, setPage] = useState(
+      location.search.match(/^\?post=\d+$/) ? "Shared post" : "Home",
+    ),
+    [query, search] = useState(""),
+    [following, filter] = useState(false);
+  const [modal, go] = useState(
+      location.hash.startsWith("#reset/") ? "reset" : "",
+    ),
+    [target, select] = useState(0),
+    [chat, talk] = useState(0),
+    [edit, setEdit] = useState<Post>();
+  const [dark, toggle] = useState(theme),
+    [toast, notify] = useState(""),
+    [busy, setBusy] = useState(false);
+  const serial = useRef(0),
+    searchbox = useRef<HTMLInputElement>(null);
+  const refresh = useCallback(async () => {
+    const current = ++serial.current;
     try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed: unknown = JSON.parse(saved);
-        if (Array.isArray(parsed)) setPosts(parsed as Post[]);
+      const res = await fetch(
+        endpoint + (page === "Shared post" ? location.search : ""),
+        { cache: "no-store" },
+      );
+      if (!res.ok) throw Error();
+      const body = await res.json();
+      if (current === serial.current) {
+        setData(body);
+        setOffline(false);
       }
-    } catch { /* Use demo content when storage is unavailable. */ }
-    setReady(true);
-  }, []);
-
-  useEffect(() => {
-    if (ready) {
-      try { localStorage.setItem(storageKey, JSON.stringify(posts)); }
-      catch { /* The demo still works when browser storage is unavailable. */ }
+    } catch {
+      if (current === serial.current) setOffline(true);
+    } finally {
+      load(false);
     }
-  }, [posts, ready]);
-
-  const visiblePosts = useMemo(() => posts.filter((post) => {
-    const matchesTab = tab === "all" || post.group === "following";
-    const query = search.trim().toLowerCase();
-    return matchesTab && (!query || `${post.author} ${post.text}`.toLowerCase().includes(query));
-  }), [posts, search, tab]);
-
-  function publish() {
-    const text = draft.trim();
-    if (!text) return;
-    setPosts((current) => [{
-      id: crypto.randomUUID(), author: "You", initials: "YO", color: "bg-indigo-100 text-indigo-700",
-      time: "Just now", text, likes: 0, liked: false, comments: [], group: "following",
-    }, ...current]);
-    setDraft("");
-    setTab("all");
+  }, [page]);
+  useEffect(() => {
+    refresh();
+    const poll = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 15000);
+    return () => clearInterval(poll);
+  }, [refresh]);
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    try {
+      localStorage.setItem("theme", dark ? "dark" : "light");
+    } catch {
+      /* session only */
+    }
+  }, [dark]);
+  useEffect(() => {
+    if (toast) {
+      const timer = setTimeout(() => notify(""), 4500);
+      return () => clearTimeout(timer);
+    }
+  }, [toast]);
+  useEffect(() => {
+    function onBack() {
+      setPage(location.search.match(/^\?post=\d+$/) ? "Shared post" : "Home");
+      search("");
+      go("");
+    }
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
+  const person = (id: number) => data.people.find((p) => p.id === id) ?? guest;
+  const me = person(data.me ?? 0);
+  const others = data.people.filter((p) => p.id !== me.id).reverse();
+  const posts =
+    me.id || page === "Shared post" ? data.posts : [...locals, ...data.posts];
+  function navigate(name: string) {
+    if (page === "Shared post" && name !== "Shared post")
+      history.replaceState(null, "", "/");
+    setPage(name);
+    search("");
+    filter(false);
+    go("");
+    window.scrollTo(0, 0);
   }
-
-  function toggleLike(id: string) {
-    setPosts((current) => current.map((post) => post.id === id
-      ? { ...post, liked: !post.liked, likes: post.likes + (post.liked ? -1 : 1) }
-      : post));
+  function profile(id: number) {
+    select(id);
+    navigate("Profile");
   }
-
-  function addComment(id: string) {
-    const text = commentDrafts[id]?.trim();
-    if (!text) return;
-    setPosts((current) => current.map((post) => post.id === id
-      ? { ...post, comments: [...post.comments, text] }
-      : post));
-    setCommentDrafts((current) => ({ ...current, [id]: "" }));
-    setOpenComments((current) => ({ ...current, [id]: true }));
+  function compose(p?: Post) {
+    setEdit(p);
+    go(p ? "edit" : "compose");
   }
-
-  return <div className="min-h-screen">
-    <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 sm:px-6">
-        <a href="#top" className="flex items-center gap-2 text-xl font-extrabold tracking-tight text-indigo-700" aria-label="Flexbook home">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-lg text-white">f</span> Flexbook
-        </a>
-        <label className="ml-auto w-full max-w-xs">
-          <span className="sr-only">Search posts</span>
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search posts" className="w-full rounded-full bg-slate-100 px-4 py-2 text-sm placeholder:text-slate-500" />
-        </label>
-        <Avatar initials="YO" color="bg-indigo-100 text-indigo-700" size="sm" />
-      </div>
-    </header>
-
-    <main id="top" className="mx-auto grid max-w-6xl gap-6 px-4 py-7 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)_240px]">
-      <aside className="hidden lg:block">
-        <div className="sticky top-24 space-y-1">
-          <p className="px-3 pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Your space</p>
-          <a href="#feed" className="block rounded-xl bg-indigo-50 px-3 py-3 font-semibold text-indigo-700">⌂ &nbsp; Home feed</a>
-          <a href="#community" className="block rounded-xl px-3 py-3 font-medium text-slate-700 hover:bg-white">♧ &nbsp; Community</a>
-          <p className="px-3 pt-5 text-xs leading-5 text-slate-500">A community demo. Posts and comments are saved in this browser only.</p>
-        </div>
-      </aside>
-
-      <section id="feed" className="min-w-0 space-y-5" aria-label="Community feed">
-        <div className="rounded-2xl bg-gradient-to-r from-indigo-700 to-violet-600 p-6 text-white shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-widest text-indigo-100">Welcome to Flexbook</p>
-          <h1 className="mt-2 text-2xl font-bold sm:text-3xl">Good conversations start here.</h1>
-          <p className="mt-2 max-w-lg text-sm leading-6 text-indigo-100">Share an update, catch up with neighbors, and keep your community close.</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-          <div className="flex gap-3"><Avatar initials="YO" color="bg-indigo-100 text-indigo-700" />
-            <label className="w-full"><span className="sr-only">Write a post</span>
-              <textarea value={draft} onChange={(event) => setDraft(event.target.value)} rows={3} maxLength={1000} placeholder="What's on your mind?" className="w-full resize-y rounded-xl bg-slate-100 p-3 text-sm placeholder:text-slate-500" />
+  function open(name: string, id = 0) {
+    if (!me.id && ["messages", "notifications", "profile"].includes(name)) {
+      go("login");
+      return;
+    }
+    talk(id);
+    go(name);
+    if (["messages", "notifications"].includes(name))
+      act("read", { kind: name });
+  }
+  const act: Action = async (action, fields = {}, notice = "") => {
+    if (busy) return false;
+    setBusy(true);
+    notify("");
+    try {
+      if (!me.id && (action === "publish" || Number(fields.id) < 0)) {
+        const next =
+          action === "publish"
+            ? [localPost(String(fields.text)), ...locals]
+            : locals
+                .filter((p) => action !== "delete" || p.id !== fields.id)
+                .map((p) => {
+                  if (p.id !== fields.id) return p;
+                  switch (action) {
+                    case "edit":
+                      return { ...p, text: String(fields.text) };
+                    case "like":
+                    case "unlike":
+                      return {
+                        ...p,
+                        liked: action === "like",
+                        likes: action === "like" ? 1 : 0,
+                      };
+                    case "save":
+                    case "unsave":
+                      return { ...p, saved: action === "save" };
+                    case "comment":
+                      return {
+                        ...p,
+                        comments: [
+                          ...p.comments,
+                          {
+                            id: Date.now(),
+                            author: 0,
+                            parent: Number(fields.parent) || null,
+                            text: String(fields.text),
+                            created: new Date().toISOString(),
+                          },
+                        ],
+                      };
+                    default:
+                      return p;
+                  }
+                });
+        try {
+          localStorage.setItem("flexbook-local-v2", JSON.stringify(next));
+        } catch {
+          throw Error(
+            "Browser storage is unavailable. Your change was not saved.",
+          );
+        }
+        setLocal(next);
+      } else {
+        if (
+          !me.id &&
+          !["register", "login", "recover", "reset"].includes(action)
+        ) {
+          go("login");
+          return false;
+        }
+        await send(action, fields);
+        if (action === "logout") setData(empty);
+        await refresh();
+      }
+      if (
+        ["login", "register", "logout", "block", "publish", "reset"].includes(
+          action,
+        )
+      )
+        navigate("Home");
+      if (notice) notify(notice);
+      return true;
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const needle = query.trim().toLowerCase();
+  const visible = posts.filter((p) => {
+    if (
+      (page === "Saved" && !p.saved) ||
+      (page === "Profile" && p.author !== target) ||
+      (page === "Videos" && p.media !== "video") ||
+      (following && !data.following.includes(p.author))
+    )
+      return false;
+    return [p.text, person(p.author).name, person(p.author).username]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle);
+  });
+  const highlights = posts.filter((p) => p.media === "image").slice(0, 4);
+  const tags = Array.from(
+    new Set(posts.flatMap((p) => p.text.match(/#[\p{L}\d_]+/gu) ?? [])),
+  ).slice(0, 5);
+  const follow = (p: Person) => {
+    const active = data.following.includes(p.id);
+    return (
+      <button
+        className="soft end"
+        onClick={() => act(active ? "unfollow" : "follow", { target: p.id })}
+      >
+        {active ? <Check /> : <UserPlus />}
+        {active ? "Following" : "Follow"}
+      </button>
+    );
+  };
+  const personLink = (p: Person) => (
+    <button className="row" onClick={() => profile(p.id)}>
+      <Avatar person={p} />
+      <span>
+        {p.name}
+        <small>@{p.username}</small>
+      </span>
+    </button>
+  );
+  const messages = data.events.filter((e) => e.message);
+  const selected = person(target);
+  const status = toast && (
+    <div className="toast" role="status">
+      {toast}
+    </div>
+  );
+  const switchTheme = (
+    <button onClick={() => toggle(!dark)}>
+      {dark ? <Sun /> : <Moon />}
+      {dark ? "Light" : "Dark"} mode
+    </button>
+  );
+  const home = page === "Home" && !needle;
+  function find(value: string) {
+    navigate("Home");
+    search(value);
+  }
+  return (
+    <>
+      <header>
+        <div className="bar">
+          <div className="brand">
+            <button className="logo" onClick={() => navigate("Home")}>
+              flexbook
+            </button>
+            <label className="search">
+              <Search />
+              <input
+                ref={searchbox}
+                aria-label="Search Flexbook"
+                placeholder="Search Flexbook"
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  if (page === "People") search(e.target.value);
+                  else find(e.target.value);
+                }}
+              />
             </label>
           </div>
-          <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-            <span className="text-xs text-slate-500">{draft.length}/1000 characters</span>
-            <button onClick={publish} disabled={!draft.trim()} className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40">Post update</button>
+          <nav>
+            {links.map(([name, Icon]) => (
+              <button
+                key={name}
+                title={name}
+                aria-label={name}
+                aria-current={page === name ? "page" : undefined}
+                onClick={() => navigate(name)}
+              >
+                <Icon />
+              </button>
+            ))}
+            <button
+              className="mobile"
+              aria-label="My profile"
+              onClick={() => profile(me.id)}
+            >
+              <UserRound />
+            </button>
+          </nav>
+          <div className="tools">
+            {(["messages", "notifications"] as const).map((name) => (
+              <button
+                key={name}
+                className="round"
+                aria-label={titles[name]}
+                onClick={() => open(name)}
+              >
+                {name === "messages" ? <MessageCircle /> : <Bell />}
+                {data.events.some(
+                  (e) =>
+                    !e.read &&
+                    e.recipient_id === me.id &&
+                    e.message === (name === "messages"),
+                ) && <i />}
+              </button>
+            ))}
+            {!me.id && (
+              <button className="primary" onClick={() => go("login")}>
+                Log in
+              </button>
+            )}
+            <button
+              className="account"
+              aria-label="Account settings"
+              onClick={() => go("settings")}
+            >
+              <Avatar person={me} />
+              <ChevronDown size={14} />
+            </button>
           </div>
         </div>
-
-        <div className="flex items-center gap-2" aria-label="Feed filters">
-          <button onClick={() => setTab("all")} aria-pressed={tab === "all"} className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === "all" ? "bg-indigo-600 text-white" : "bg-white text-slate-600"}`}>All posts</button>
-          <button onClick={() => setTab("following")} aria-pressed={tab === "following"} className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === "following" ? "bg-indigo-600 text-white" : "bg-white text-slate-600"}`}>Following</button>
-        </div>
-
-        {visiblePosts.length === 0 && <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-600">No posts match your search.</div>}
-        {visiblePosts.map((post) => <article key={post.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-3"><Avatar initials={post.initials} color={post.color} />
-            <div><h2 className="font-bold text-slate-900">{post.author}</h2><p className="text-xs text-slate-500">{post.time} · {post.group === "community" ? "Community" : "Following"}</p></div>
+      </header>
+      <main>
+        <aside className="left">
+          {personLink(me)}
+          <hr />
+          {links.map(([name, Icon]) => (
+            <button
+              key={name}
+              className={page === name ? "active" : ""}
+              onClick={() => navigate(name)}
+            >
+              <Icon />
+              {name === "Home" ? "News Feed" : name}
+            </button>
+          ))}
+          <button onClick={() => open("messages")}>
+            <MessageCircle />
+            Messages
+          </button>
+          <button onClick={() => go("settings")}>
+            <Settings />
+            Settings
+          </button>
+          <hr />
+          {switchTheme}
+          <small>Flexbook · Independent prototype</small>
+        </aside>
+        <section aria-label="Feed">
+          {offline && (
+            <div className="card pad" role="alert">
+              Server unavailable. <button onClick={refresh}>Retry</button>
+            </div>
+          )}
+          {page === "Home" && (
+            <>
+              {home && highlights.length > 0 && (
+                <div className="stories">
+                  <button className="create" onClick={() => compose()}>
+                    <span>
+                      <Plus />
+                    </span>
+                    Create post
+                  </button>
+                  {highlights.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => {
+                        history.pushState(null, "", "/?post=" + p.id);
+                        navigate("Shared post");
+                      }}
+                    >
+                      <img src={endpoint + "?media=" + p.id} alt="" />
+                      <Avatar person={person(p.author)} />
+                      <span>{person(p.author).name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="card composer">
+                <div className="row">
+                  <Avatar person={me} />
+                  <button className="prompt" onClick={() => compose()}>
+                    What's on your mind
+                    {me.id ? ", " + me.name.split(" ")[0] : ""}?
+                  </button>
+                </div>
+                <div className="actions">
+                  <button onClick={() => (me.id ? compose() : go("login"))}>
+                    <Images color="#16a364" />
+                    Photo/video
+                  </button>
+                  <button onClick={() => compose()}>
+                    <Smile color="#e69b09" />
+                    Feeling/activity
+                  </button>
+                </div>
+                {!me.id && (
+                  <small>
+                    Guest posts stay in this browser.{" "}
+                    <button onClick={() => go("register")}>
+                      Create an account
+                    </button>{" "}
+                    to share.
+                  </small>
+                )}
+              </div>
+              <div className="row tabs">
+                <button aria-pressed={!following} onClick={() => filter(false)}>
+                  <Globe />
+                  All posts
+                </button>
+                <button
+                  aria-pressed={following}
+                  onClick={() => (me.id ? filter(true) : go("login"))}
+                >
+                  <Users />
+                  Following
+                </button>
+              </div>
+            </>
+          )}
+          {!home && (
+            <div className="row heading">
+              <h1>{needle ? "Search results" : page}</h1>
+              <button className="end" onClick={() => navigate("Home")}>
+                Back to feed
+              </button>
+            </div>
+          )}
+          {page === "Profile" && (
+            <div className="card pad stack">
+              {personLink(selected)}
+              <p>{selected.bio}</p>
+              {target === me.id ? (
+                <button className="primary" onClick={() => open("profile")}>
+                  {me.id ? "Edit profile" : "Log in"}
+                </button>
+              ) : (
+                <div className="row wrap">
+                  <button onClick={() => open("messages", target)}>
+                    Message
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (confirm("Block this person?"))
+                        act("block", { target }, "Blocked");
+                    }}
+                  >
+                    Block
+                  </button>
+                  {follow(selected)}
+                </div>
+              )}
+            </div>
+          )}
+          {loading ? (
+            <div className="card pad" role="status">
+              Loading feed…
+            </div>
+          ) : page === "People" ? (
+            <div className="card pad stack">
+              {others
+                .filter((p) =>
+                  (p.name + p.username).toLowerCase().includes(needle),
+                )
+                .map((p) => (
+                  <div className="row" key={p.id}>
+                    {personLink(p)}
+                    {follow(p)}
+                  </div>
+                ))}
+              {!others.length && "No other members yet."}
+            </div>
+          ) : (
+            <>
+              {!visible.length && (
+                <div className="card pad">
+                  {needle
+                    ? "No posts match your search."
+                    : page === "Shared post"
+                      ? "This post is unavailable."
+                      : following
+                        ? "Follow people to see their posts here."
+                        : "No posts here yet."}
+                </div>
+              )}
+              {visible.map((p) => (
+                <Card
+                  key={p.id}
+                  p={p}
+                  me={me}
+                  act={act}
+                  person={person}
+                  profile={profile}
+                  edit={() => compose(p)}
+                  share={async () => {
+                    const url = location.origin + "/?post=" + p.id;
+                    try {
+                      await navigator.clipboard.writeText(url);
+                      notify("Link copied. Audience settings still apply.");
+                    } catch {
+                      prompt("Copy post link", url);
+                    }
+                  }}
+                />
+              ))}
+            </>
+          )}
+        </section>
+        <aside className="right">
+          <h3>People you may know</h3>
+          {others
+            .filter((p) => !data.following.includes(p.id))
+            .slice(0, 2)
+            .map((p) => (
+              <div className="row suggestion" key={p.id}>
+                {personLink(p)}
+                {follow(p)}
+              </div>
+            ))}
+          <hr />
+          <div className="row">
+            <h3>Contacts</h3>
+            <button
+              className="end"
+              aria-label="Find people"
+              onClick={() => {
+                navigate("People");
+                searchbox.current?.focus();
+              }}
+            >
+              <Search />
+            </button>
           </div>
-          <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-slate-700">{post.text}</p>
-          <div className="mt-5 flex gap-2 border-t border-slate-100 pt-3">
-            <button onClick={() => toggleLike(post.id)} aria-pressed={post.liked} className={`rounded-lg px-4 py-2 text-sm font-semibold ${post.liked ? "bg-rose-50 text-rose-600" : "text-slate-600 hover:bg-slate-100"}`}>♥ &nbsp; {post.likes} likes</button>
-            <button onClick={() => setOpenComments((current) => ({ ...current, [post.id]: !current[post.id] }))} aria-expanded={!!openComments[post.id]} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">◌ &nbsp; {post.comments.length} comments</button>
-          </div>
-          {openComments[post.id] && <div className="space-y-3 border-t border-slate-100 pt-4">
-            {post.comments.map((comment, index) => <p key={`${post.id}-${index}`} className="rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">{comment}</p>)}
-            <div className="flex gap-2"><label className="flex-1"><span className="sr-only">Comment on {post.author}&apos;s post</span><input value={commentDrafts[post.id] ?? ""} onChange={(event) => setCommentDrafts((current) => ({ ...current, [post.id]: event.target.value }))} onKeyDown={(event) => { if (event.key === "Enter") addComment(post.id); }} maxLength={300} placeholder="Write a comment" className="w-full rounded-lg bg-slate-100 px-3 py-2 text-sm" /></label><button onClick={() => addComment(post.id)} disabled={!commentDrafts[post.id]?.trim()} className="rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white disabled:opacity-40">Send</button></div>
-          </div>}
-        </article>)}
-      </section>
-
-      <aside id="community" className="hidden lg:block"><div className="sticky top-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="font-bold">Around your community</h2>
-        <p className="mt-3 text-sm leading-6 text-slate-600">A friendly place for updates, ideas, and local conversations.</p>
-        <div className="mt-5 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800"><strong>Tip</strong><p className="mt-1">Share a small win or ask for an idea to get started.</p></div>
-      </div></aside>
-    </main>
-  </div>;
+          {others.slice(0, 7).map((p) => (
+            <button
+              className="row"
+              key={p.id}
+              onClick={() => open("messages", p.id)}
+            >
+              <Avatar person={p} />
+              {p.name}
+              <MessageCircle className="end" size={16} />
+            </button>
+          ))}
+          {!!tags.length && (
+            <>
+              <hr />
+              <h3>Trending topics</h3>
+              {tags.map((tag) => (
+                <button key={tag} onClick={() => find(tag)}>
+                  <Hash />
+                  {tag.slice(1)}
+                </button>
+              ))}
+            </>
+          )}
+        </aside>
+      </main>
+      {modal ? (
+        <Dialog key={modal} title={titles[modal]} close={() => go("")}>
+          {modal === "settings" ? (
+            <div className="stack">
+              {personLink(me)}
+              {switchTheme}
+              <button onClick={() => open("profile")}>Edit profile</button>
+              {data.blocked.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => act("unblock", { target: p.id })}
+                >
+                  Unblock @{p.username}
+                </button>
+              ))}
+              {me.id ? (
+                <button onClick={() => act("logout")}>
+                  <LogOut />
+                  Log out
+                </button>
+              ) : (
+                <button onClick={() => go("login")}>Log in</button>
+              )}
+            </div>
+          ) : modal === "notifications" ? (
+            <div className="stack">
+              {data.events
+                .filter((e) => !e.message)
+                .map((e) => (
+                  <p key={e.id}>
+                    <b>{person(e.sender_id).name}</b> {e.text}
+                    <small>{age(e.created)}</small>
+                  </p>
+                ))}
+              {!data.events.some((e) => !e.message) && "No notifications yet."}
+            </div>
+          ) : modal === "messages" ? (
+            <div className="stack">
+              <select
+                aria-label="Recipient"
+                value={chat}
+                onChange={(e) => talk(Number(e.target.value))}
+              >
+                <option value={0}>Choose a contact</option>
+                {others.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (@{p.username})
+                  </option>
+                ))}
+              </select>
+              {chat ? (
+                <>
+                  {messages
+                    .filter((e) => [e.sender_id, e.recipient_id].includes(chat))
+                    .reverse()
+                    .map((e) => (
+                      <div className="bubble" key={e.id}>
+                        <strong>{person(e.sender_id).name}</strong>
+                        <p>{e.text}</p>
+                        <small>{age(e.created)}</small>
+                      </div>
+                    ))}
+                  <form
+                    method="post"
+                    className="row"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const f = e.currentTarget;
+                      if (
+                        await act("message", {
+                          text: String(new FormData(f).get("text")),
+                          target: chat,
+                        })
+                      )
+                        f.reset();
+                    }}
+                  >
+                    <input
+                      name="text"
+                      aria-label="Message"
+                      placeholder="Write a message"
+                      maxLength={1000}
+                      required
+                    />
+                    <button aria-label="Send message">
+                      <Send />
+                    </button>
+                  </form>
+                </>
+              ) : (
+                others.map((p) => (
+                  <button key={p.id} onClick={() => talk(p.id)}>
+                    <Avatar person={p} />
+                    <span>
+                      {p.name}
+                      <small>
+                        {
+                          messages.find((e) =>
+                            [e.sender_id, e.recipient_id].includes(p.id),
+                          )?.text
+                        }
+                      </small>
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          ) : ["compose", "edit"].includes(modal) ? (
+            <Composer
+              initial={edit}
+              me={me}
+              close={() => go("")}
+              act={act}
+              login={() => go("login")}
+            />
+          ) : (
+            <Account me={me} act={act} mode={modal} go={go} />
+          )}
+          {busy && <small>Saving…</small>}
+          {status}
+        </Dialog>
+      ) : (
+        status
+      )}
+    </>
+  );
 }

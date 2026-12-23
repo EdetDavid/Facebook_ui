@@ -1,0 +1,15 @@
+.venv/
+.env*
+!.env.example
+__pycache__/
+*.py[cod]
+*.sqlite*
+media/
+staticfiles/
+.local/
+node_modules/
+dist/
+*.tsbuildinfo
+test-results/
+playwright-report/
+.vercel/
