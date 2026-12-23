@@ -51,6 +51,11 @@ test("register, publish, comment, save and log out", async ({ page }) => {
   await expect(page.getByText("Post saved")).toBeVisible();
   await page.getByLabel("Account settings").click();
   await page.getByRole("button", { name: "Log out" }).click();
-  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Loading feed…")).toHaveCount(0);
+  await expect(
+    page.getByRole("banner").getByRole("button", { name: "Log in" }),
+  ).toBeVisible();
   await expect(page.getByText(uid, { exact: true })).toHaveCount(0);
 });
